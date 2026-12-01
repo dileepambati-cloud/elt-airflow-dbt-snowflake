@@ -141,13 +141,54 @@ export SNOWFLAKE_ACCOUNT=... SNOWFLAKE_USER=... SNOWFLAKE_PASSWORD=...
 dbt build --target snowflake --exclude resource_type:seed   # raw comes from COPY INTO, not seeds
 ```
 
+## Orchestration (Airflow)
+
+`dags/payer_elt_daily.py` runs the whole thing every day at 06:00 UTC:
+
+```
+generate_extracts ─> check_extracts ─> choose_target ─┬─> snowflake_load.stage_files ─> copy_into_raw ─┐
+                                                      │        (PUT to stage)          (COPY INTO)     │
+                                                      └─> load_seeds ─> dbt_seed_local ────────────────┤
+                                                                         (DuckDB)                      ▼
+                         notify <─ check_dbt_results <─ dbt_build <─ dbt_source_freshness <─ raw_loaded
+```
+
+| Task | What it does |
+|---|---|
+| `generate_extracts` | Stand-in for the file drop (in production: a sensor / SFTP pull). Writes `data/raw/<ds>/` |
+| `check_extracts` | Fails fast if any of the four files is missing or empty - never load half a batch |
+| `choose_target` | Branches on the Airflow Variable `payer_elt_target`: `snowflake` or `local` (default) |
+| `snowflake_load` | `PUT` the files to `@raw_stage`, then run `snowflake/03_load_raw.sql` |
+| `load_seeds` + `dbt_seed_local` | Local path: the same files become DuckDB raw tables |
+| `raw_loaded` | Join - `none_failed_min_one_success`, so the skipped branch doesn't block it |
+| `dbt_source_freshness`, `dbt_build` | Freshness check, then models + snapshot + tests |
+| `check_dbt_results` | Reads `target/run_results.json`; fails the run on any dbt error, passes warnings through |
+| `notify` | Slack message with pass / warn counts (`SLACK_WEBHOOK_URL`), printed if not set |
+
+Safety settings: `catchup=False`, `max_active_runs=1`, 2 retries with exponential backoff,
+45-minute task timeout, failure callback that posts which task broke. Provider imports
+live inside the Snowflake tasks so the DAG parses even where the provider isn't installed.
+
+Run it locally:
+
+```bash
+docker compose up -d                       # Airflow 2.10 standalone on http://localhost:8080
+docker compose logs airflow | grep -i password
+# trigger payer_elt_daily in the UI - local path builds everything in DuckDB
+```
+
+To switch to Snowflake, set `AIRFLOW_VAR_PAYER_ELT_TARGET=snowflake` and fill in
+`AIRFLOW_CONN_SNOWFLAKE_DEFAULT` in `docker-compose.yml`.
+
 ## CI
 
 Every push and pull request runs `.github/workflows/ci.yml`:
 
-- `python` - ruff + tests for the data generator
-- `dbt` - `dbt debug`, `dbt build` (seeds, models, tests) and `dbt docs generate` against
-  DuckDB; run results and docs are uploaded as an artifact
+- `python` - ruff + tests for the data generator and DAG helpers
+- `airflow` - installs Airflow 2.10.5 (official constraints) and runs DAG integrity tests:
+  no import errors, expected tasks and wiring, branch join rule, retries / catchup / max runs
+- `dbt` - `dbt debug`, `dbt build` (seeds, models, snapshot, tests) and `dbt docs generate`
+  against DuckDB; run results and docs are uploaded as an artifact
 
 ## Roadmap
 
@@ -156,7 +197,7 @@ Every push and pull request runs `.github/workflows/ci.yml`:
 - [x] CI building the project on every push / PR
 - [x] Snowflake setup: warehouses, roles, stage, file format, `COPY INTO` raw tables
 - [x] Marts: incremental claims fact, member dimension with SCD2 history (snapshot), provider dim, monthly PMPM
-- [ ] Airflow DAG: load raw → `dbt build` → notify
+- [x] Airflow DAG: extract checks → load raw (Snowflake or DuckDB) → freshness → `dbt build` → results check → notify
 - [ ] Slim CI on pull requests (only changed models + downstream)
 
 ## Tech
