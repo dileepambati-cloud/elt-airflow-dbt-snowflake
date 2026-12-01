@@ -1,6 +1,10 @@
 # ELT with Airflow, dbt and Snowflake
 
 [![CI](https://github.com/dileepambati-cloud/elt-airflow-dbt-snowflake/actions/workflows/ci.yml/badge.svg)](https://github.com/dileepambati-cloud/elt-airflow-dbt-snowflake/actions/workflows/ci.yml)
+![dbt](https://img.shields.io/badge/dbt-1.10%2B-orange)
+![Airflow](https://img.shields.io/badge/Airflow-2.10-017CEE)
+![Snowflake](https://img.shields.io/badge/Snowflake-ready-29B5E8)
+![License](https://img.shields.io/badge/license-MIT-green)
 
 An ELT pipeline for healthcare payer data (members, providers, claims, claim lines).
 Raw extracts are loaded into Snowflake as-is, then **dbt** turns them into tested,
@@ -189,6 +193,15 @@ Every push and pull request runs `.github/workflows/ci.yml`:
   no import errors, expected tasks and wiring, branch join rule, retries / catchup / max runs
 - `dbt` - `dbt debug`, `dbt build` (seeds, models, snapshot, tests) and `dbt docs generate`
   against DuckDB; run results and docs are uploaded as an artifact
+- `dbt-slim` - **pull requests only**: parses the PR's base commit into a manifest, then
+  builds only `state:modified+` (the changed models, everything downstream, and their parents
+  so DuckDB has data). The list of changed nodes is written to the job summary.
+
+Example: [PR #1](https://github.com/dileepambati-cloud/elt-airflow-dbt-snowflake/pull/1) adds
+`avg_paid_per_claim` to `mart_pmpm_monthly` - slim CI picked out exactly that mart and its
+8 tests as "changed", built it with its parents, `PASS=73 WARN=3 ERROR=0`. Its first run also
+caught a real gap in the slim job itself (raw seeds aren't parents of sources, so they weren't
+loaded) - fixed in the same PR.
 
 ## Roadmap
 
@@ -198,8 +211,38 @@ Every push and pull request runs `.github/workflows/ci.yml`:
 - [x] Snowflake setup: warehouses, roles, stage, file format, `COPY INTO` raw tables
 - [x] Marts: incremental claims fact, member dimension with SCD2 history (snapshot), provider dim, monthly PMPM
 - [x] Airflow DAG: extract checks → load raw (Snowflake or DuckDB) → freshness → `dbt build` → results check → notify
-- [ ] Slim CI on pull requests (only changed models + downstream)
+- [x] Slim CI on pull requests (only changed models + downstream)
+- [ ] Next: exposures for the BI dashboards, and a production deploy job that runs `dbt build --target snowflake` on merge
+
+## Project structure
+
+```
+├── .github/
+│   ├── workflows/ci.yml          # python, airflow, dbt, dbt-slim (PRs)
+│   └── pull_request_template.md
+├── dags/
+│   ├── payer_elt_daily.py        # Airflow DAG
+│   ├── elt_helpers.py            # extract checks, PUT statements, run_results summary
+│   └── tests/                    # DAG integrity + helper tests
+├── models/
+│   ├── staging/                  # stg_* views + sources
+│   ├── intermediate/             # int_claim_line_summary
+│   └── marts/                    # dim_member, dim_provider, fct_claims, mart_pmpm_monthly
+├── snapshots/snp_members.yml     # SCD2
+├── tests/                        # singular + custom generic dbt tests
+├── seeds/raw/                    # dev / CI raw layer
+├── snowflake/                    # setup, raw objects, COPY INTO
+├── scripts/generate_raw_data.py
+├── docker-compose.yml            # local Airflow
+├── dbt_project.yml / profiles.yml
+└── LICENSE
+```
 
 ## Tech
 
-dbt (core + duckdb + snowflake adapters), Snowflake, DuckDB, Airflow, Python, GitHub Actions
+dbt (core + duckdb + snowflake adapters), Snowflake, DuckDB, Airflow 2.10, Docker, Python,
+pytest, ruff, GitHub Actions
+
+## License
+
+MIT
