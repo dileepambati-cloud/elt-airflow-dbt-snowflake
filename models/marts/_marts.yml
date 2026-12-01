@@ -73,3 +73,8 @@ models:
         data_tests: [not_null, non_negative]
       - name: pmpm
         data_tests: [not_null, non_negative]
+      - name: avg_paid_per_claim
+        description: >
+          Paid amount per non-denied claim. Splits a PMPM change into "more claims"
+          vs "more expensive claims". Null when a month/plan has only denied claims.
+        data_tests: [non_negative]
