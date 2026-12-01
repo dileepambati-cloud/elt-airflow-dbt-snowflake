@@ -6,5 +6,5 @@ target-version = "py310"
 select = ["E", "F", "W", "B"]
 
 [tool.pytest.ini_options]
-testpaths = ["scripts/tests"]
+testpaths = ["scripts/tests", "dags/tests"]
 addopts = "-q"
