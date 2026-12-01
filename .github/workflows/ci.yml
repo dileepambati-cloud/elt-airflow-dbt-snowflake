@@ -73,3 +73,39 @@ jobs:
             target/catalog.json
             target/index.html
             logs/dbt.log
+
+  dbt-slim:
+    # pull requests only: build just the models this PR changes (+ everything
+    # downstream, + their parents so DuckDB has data). The "before" state is a
+    # manifest parsed from the PR's base commit - no stored artifacts needed.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    env:
+      DBT_PROFILES_DIR: ${{ github.workspace }}
+      DUCKDB_PATH: ${{ github.workspace }}/pr.duckdb
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check out the base branch for comparison
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .base
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install dbt
+        run: pip install "dbt-core>=1.10,<2.0" "dbt-duckdb>=1.9,<2.0"
+      - name: Parse base manifest
+        run: |
+          cd .base
+          DUCKDB_PATH=${{ github.workspace }}/base.duckdb dbt parse --profiles-dir . --target dev
+      - name: What changed
+        run: |
+          echo "### dbt nodes changed in this PR" >> $GITHUB_STEP_SUMMARY
+          dbt ls --select state:modified+ --state .base/target --target dev --quiet \
+            | sed 's/^/- /' >> $GITHUB_STEP_SUMMARY || true
+          dbt ls --select state:modified+ --state .base/target --target dev
+      - name: Build changed models and downstream
+        run: dbt build --select +state:modified+ --state .base/target --target dev
+
