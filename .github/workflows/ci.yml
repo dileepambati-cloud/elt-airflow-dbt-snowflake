@@ -18,8 +18,30 @@ jobs:
       - run: pip install pytest ruff
       - name: Lint
         run: ruff check .
-      - name: Generator tests
-        run: python -m pytest -v
+      - name: Generator + DAG helper tests
+        run: python -m pytest -v -rs
+
+  airflow:
+    # parses the DAG with a real Airflow install: import errors, wiring, safety settings
+    runs-on: ubuntu-latest
+    env:
+      AIRFLOW_HOME: ${{ github.workspace }}/.airflow
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__UNIT_TEST_MODE: "true"
+      AIRFLOW__CORE__DAGS_FOLDER: ${{ github.workspace }}/dags
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Airflow (pinned with official constraints)
+        run: |
+          pip install "apache-airflow==2.10.5" pytest \
+            --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-2.10.5/constraints-3.11.txt"
+      - name: Init metadata DB
+        run: airflow db migrate
+      - name: DAG integrity tests
+        run: python -m pytest dags/tests -v -rs
 
   dbt:
     # builds every seed, model and test against DuckDB - no warehouse needed
