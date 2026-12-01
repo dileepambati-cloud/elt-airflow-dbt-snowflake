@@ -106,6 +106,10 @@ jobs:
           dbt ls --select state:modified+ --state .base/target --target dev --quiet \
             | sed 's/^/- /' >> $GITHUB_STEP_SUMMARY || true
           dbt ls --select state:modified+ --state .base/target --target dev
+      - name: Load raw seeds
+        # sources aren't linked to seeds in the DAG, so +state:modified+ won't pull
+        # them in - load the dev raw layer explicitly first
+        run: dbt seed --target dev
       - name: Build changed models and downstream
-        run: dbt build --select +state:modified+ --state .base/target --target dev
+        run: dbt build --select +state:modified+ --exclude resource_type:seed --state .base/target --target dev
 
