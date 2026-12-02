@@ -2,6 +2,7 @@
 --
 --   member_months = members enrolled (effective_date on or before month end)
 --   pmpm          = paid_amount / member_months
+--   avg_paid_per_claim = paid_amount / non-denied claims (cost per claim, ignores denials)
 --
 -- Plan comes from the member's current version in dim_member.
 
@@ -57,6 +58,7 @@ select
     coalesce(c.billed_amount, 0)                                      as billed_amount,
     coalesce(c.paid_amount, 0)                                        as paid_amount,
     round(coalesce(c.paid_amount, 0) / mm.member_months, 2)           as pmpm,
+    round(c.paid_amount / nullif(c.claim_count - c.denied_count, 0), 2) as avg_paid_per_claim,
     round(100.0 * coalesce(c.denied_count, 0)
           / nullif(c.claim_count, 0), 2)                              as denial_rate_pct
 from member_months mm
